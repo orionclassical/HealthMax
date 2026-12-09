@@ -66,11 +66,12 @@ fitmax-backend/
 |--------|---------------------|-------------------------------|---------------|
 | POST   | `/api/auth/register` | Register a new user           | No            |
 | POST   | `/api/auth/login`   | Login user                    | No            |
-| GET    | `/api/product/:barcode` | Get product by barcode   | Optional      |
+| GET    | `/api/product/:barcode` | Get product by barcode + health score   | Optional      |
 | POST   | `/api/history`      | Save scan to history         | Yes           |
 | GET    | `/api/history`      | Get scan history             | Yes           |
 | GET    | `/api/gamification` | Get user's gamification     | Yes           |
 | GET    | `/api/dashboard`    | Get user dashboard data     | Yes           |
+| GET    | `/api/leaderboard`  | Global ranking               | Yes           |
 | POST   | `/api/profile`     | Save user profile            | Yes           |
 | GET    | `/api/profile`    | Get user profile             | Yes           |
 | POST   | `/api/sync`        | Sync offline scan data       | Yes           |
@@ -93,25 +94,59 @@ npm install
 
 ### Environment Setup
 
-Create a `.env` file in the root directory:
+Copy `.env.example` to `.env` and fill in real values:
+
+```bash
+cp .env.example .env
+```
 
 ```env
-SUPABASE_URL=your_supabase_url
-SUPABASE_KEY=your_supabase_anon_key
 PORT=3000
+
+# Supabase project settings (Project Settings -> API)
+SUPABASE_URL=your_supabase_url
+SUPABASE_ANON_KEY=your_supabase_anon_key
+SUPABASE_SERVICE_KEY=your_supabase_service_role_key
+
+# Used to sign/verify any custom JWTs issued by this API
+JWT_SECRET=change-me
+
+# Nutrition/AI fallback sources used when a barcode isn't in Open Food Facts
+USDA_API_KEY=your_usda_api_key                     # https://fdc.nal.usda.gov/api-key-signup.html
+FATSECRET_CLIENT_ID=your_fatsecret_client_id       # https://platform.fatsecret.com/api
+FATSECRET_CLIENT_SECRET=your_fatsecret_client_secret
+GEMINI_API_KEY=your_gemini_api_key                 # https://aistudio.google.com/app/apikey
+OPENAI_API_KEY=your_openai_api_key                 # https://platform.openai.com/api-keys
 ```
+
+The database tables this service expects (`user_profiles`, `products`, `scans`,
+`gamification`, …) are documented with ready-to-run `CREATE TABLE` SQL in
+[`src/config/README.md`](./src/config/README.md).
 
 ### Running the Server
 
 ```bash
-# Development
+# Development (auto-reload via nodemon)
 npm run dev
 
 # Production
 npm start
 ```
 
-The server will start on `http://localhost:3000` (or the PORT specified in .env)
+The server will start on `http://localhost:3000` (or the PORT specified in .env). Verify
+it's up with:
+
+```bash
+curl http://localhost:3000/health
+# {"status":"ok"}
+```
+
+### Connecting the frontend
+
+The [`HealthMax-FrontEnd`](../HealthMax-FrontEnd) Expo app reads this API's address from
+`API_BASE_URL` in `app/utils/api.ts`. Point it at wherever this server is reachable from the
+device you're testing on (`localhost` for web, your machine's LAN IP for a physical phone)
+— see that project's README for details.
 
 ---
 
@@ -203,22 +238,26 @@ For more detailed information about each component:
 
 ## Health Score System
 
-Products are scored from 1-5:
+Products are scored 0–100, with a letter grade:
 
-| Score | Color  | Meaning             |
-|-------|-------|---------------------|
-| 1-2   | Red   | Unhealthy           |
-| 3     | Yellow| Moderate            |
-| 4-5   | Green | Healthy             |
+| Score  | Grade | Meaning       |
+|--------|-------|---------------|
+| 75–100 | A     | Great choice  |
+| 60–74  | B     | Decent        |
+| 45–59  | C     | Not ideal     |
+| 30–44  | D     | Avoid         |
+| 0–29   | E     | Avoid         |
 
-**Scoring Factors:**
-- Sugar content (penalty for high)
-- Salt content (penalty for high)
-- Saturated fat (penalty for high)
-- Fiber (bonus for high)
+**Scoring factors (penalties/bonuses applied to a 100-point baseline):**
+- Sugar, saturated fat, sodium, energy — penalties for high values
+- NOVA processing group 4 (ultra-processed) — penalty, and caps the max score at 40–45
+  regardless of other nutrients
+- Additive count — small penalty
+- Fiber, protein — bonuses for high values
 
 **Personalization:**
-Scores are adjusted based on user's health goals (low-sugar, low-salt, heart-health, etc.)
+Scores are adjusted based on the user's health goal and dietary preference (set via
+`/api/profile`), which scale the sugar/sodium/fat penalties up or down per user.
 
 ---
 
